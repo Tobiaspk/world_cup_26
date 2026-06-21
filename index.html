@@ -44,8 +44,28 @@
   .time  { color: #aaa; white-space: nowrap; font-size: 0.8rem; }
   .venue { color: #666; font-size: 0.75rem; }
 
+  .filter-container { display: flex; gap: 12px; justify-content: center; align-items: center; margin-bottom: 20px; }
+  .filter-container label { font-size: 0.85rem; color: #aaa; }
+  .filter-container select { 
+    background: #1a1a2e; color: #e8e8f0; border: 1px solid #333; padding: 6px 10px; 
+    border-radius: 4px; font-size: 0.85rem; cursor: pointer;
+  }
+  .filter-container select:hover { border-color: #4a6fff; }
+  .country-link { cursor: pointer; position: relative; }
+  .tooltip { 
+    display: none; position: absolute; bottom: 125%; left: 50%; transform: translateX(-50%);
+    background: #1a1a2e; border: 1px solid #4a6fff; border-radius: 4px; padding: 8px 12px;
+    font-size: 0.75rem; white-space: nowrap; z-index: 100; color: #7090ff;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.4);
+  }
+  .tooltip::after { content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+    border: 4px solid transparent; border-top-color: #1a1a2e; }
+  .country-link:hover .tooltip { display: block; }
+  .hidden { display: none !important; }
+
   @media (max-width: 600px) {
     .venue, thead th:nth-child(5), td:nth-child(5) { display: none; }
+    .filter-container { flex-direction: column; gap: 8px; }
   }
 </style>
 </head>
@@ -58,6 +78,13 @@
 <div class="legend">
   <span><span class="dot dot-done"></span> Played</span>
   <span><span class="dot dot-future"></span> Upcoming</span>
+</div>
+
+<div class="filter-container">
+  <label for="country-filter">Filter by country:</label>
+  <select id="country-filter">
+    <option value="">All Teams</option>
+  </select>
 </div>
 
 <table>
@@ -232,5 +259,136 @@
 <p style="text-align:center; color:#333; font-size:0.72rem; margin-top:20px;">
   Results sourced from CBS Sports / Yahoo Sports · June 20, 2026 · Green = win for left team · Yellow = draw
 </p>
+
+<script>
+const countryStats = {};
+const countryNames = {};
+
+// Extract country data and build stats
+function parseMatches() {
+  const rows = document.querySelectorAll('tbody tr');
+  
+  rows.forEach(row => {
+    const teamsCell = row.querySelector('.teams');
+    if (!teamsCell) return;
+    
+    const resultCell = row.querySelector('.result, .result-draw, .result-tbd');
+    if (!resultCell) return;
+    
+    const text = teamsCell.textContent;
+    const parts = text.split('vs');
+    if (parts.length !== 2) return;
+    
+    const team1Text = parts[0].trim();
+    const team2Text = parts[1].trim();
+    
+    // Extract country names (remove emojis, trim)
+    const team1 = team1Text.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').trim();
+    const team2 = team2Text.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').trim();
+    
+    if (!team1 || !team2) return;
+    
+    const result = resultCell.textContent.trim();
+    if (result === '—' || result === 'Tonight' || result === 'TBD') return;
+    
+    const scores = result.split('–').map(s => parseInt(s.trim()));
+    if (scores.length !== 2 || isNaN(scores[0]) || isNaN(scores[1])) return;
+    
+    const [gf1, gf2] = scores;
+    
+    // Initialize stats if needed
+    [team1, team2].forEach(team => {
+      if (!countryStats[team]) countryStats[team] = { wins: 0, draws: 0, losses: 0, gf: 0, ga: 0 };
+    });
+    
+    // Update stats
+    if (gf1 > gf2) {
+      countryStats[team1].wins++;
+      countryStats[team2].losses++;
+    } else if (gf1 < gf2) {
+      countryStats[team2].wins++;
+      countryStats[team1].losses++;
+    } else {
+      countryStats[team1].draws++;
+      countryStats[team2].draws++;
+    }
+    
+    countryStats[team1].gf += gf1;
+    countryStats[team1].ga += gf2;
+    countryStats[team2].gf += gf2;
+    countryStats[team2].ga += gf1;
+  });
+}
+
+// Create tooltips and wrappings for country links
+function addTooltips() {
+  const rows = document.querySelectorAll('tbody tr');
+  
+  rows.forEach(row => {
+    const teamsCell = row.querySelector('.teams');
+    if (!teamsCell) return;
+    
+    const text = teamsCell.innerHTML;
+    let newHTML = text;
+    
+    // Replace country names with clickable tooltipped versions
+    Object.keys(countryStats).forEach(country => {
+      const regex = new RegExp(`\\b${country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+      newHTML = newHTML.replace(regex, match => {
+        const stats = countryStats[country];
+        const tooltip = `<span class="tooltip">${stats.wins}W ${stats.draws}D ${stats.losses}L | ${stats.gf}GF ${stats.ga}GA</span>`;
+        return `<span class="country-link">${match}${tooltip}</span>`;
+      });
+    });
+    
+    teamsCell.innerHTML = newHTML;
+  });
+}
+
+// Populate dropdown
+function populateFilter() {
+  const select = document.getElementById('country-filter');
+  const countries = Object.keys(countryStats).sort();
+  
+  countries.forEach(country => {
+    const option = document.createElement('option');
+    option.value = country;
+    option.textContent = country;
+    select.appendChild(option);
+  });
+  
+  select.addEventListener('change', filterMatches);
+}
+
+// Filter matches by country
+function filterMatches() {
+  const selected = document.getElementById('country-filter').value;
+  const rows = document.querySelectorAll('tbody tr');
+  
+  rows.forEach(row => {
+    if (row.classList.contains('stage-header')) {
+      row.classList.remove('hidden');
+      return;
+    }
+    
+    if (!selected) {
+      row.classList.remove('hidden');
+      return;
+    }
+    
+    const teamsCell = row.querySelector('.teams');
+    if (teamsCell && teamsCell.textContent.includes(selected)) {
+      row.classList.remove('hidden');
+    } else {
+      row.classList.add('hidden');
+    }
+  });
+}
+
+// Initialize
+parseMatches();
+addTooltips();
+populateFilter();
+</script>
 </body>
 </html>
